@@ -29,10 +29,11 @@ async function onSubmit() {
       email: email.value,
       sensitive_data: sensitiveData.value,
     })
-    message.value = 'Form submitted.'
+    message.value = 'Saved. Opening records…'
     name.value = ''
     email.value = ''
     sensitiveData.value = ''
+    router.push('/records')
   } catch (err) {
     error.value = err.message
   } finally {
