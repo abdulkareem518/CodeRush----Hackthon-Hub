@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>CodeRush Phase 2 Report — Laptop Frontend & Integration</title>
+<style>
+  @page { margin: 18mm; }
+  body { font-family: "Times New Roman", Times, serif; font-size: 11.5pt; line-height: 1.45; color: #111; max-width: 800px; margin: 0 auto; }
+  h1 { font-size: 18pt; text-align: center; margin-bottom: 0.3rem; }
+  h2 { font-size: 13.5pt; border-bottom: 1px solid #333; padding-bottom: 0.2rem; margin-top: 1.4rem; }
+  h3 { font-size: 12pt; margin-top: 1rem; }
+  .subtitle { text-align: center; font-size: 12pt; margin-bottom: 0.2rem; }
+  .meta { text-align: center; font-size: 10.5pt; margin-bottom: 1.5rem; }
+  table { width: 100%; border-collapse: collapse; margin: 0.7rem 0 1rem; font-size: 10.5pt; }
+  th, td { border: 1px solid #444; padding: 6px 8px; vertical-align: top; text-align: left; }
+  th { background: #eee; }
+  code, pre { font-family: Menlo, Consolas, monospace; font-size: 9.5pt; }
+  pre { background: #f5f5f5; border: 1px solid #ddd; padding: 10px; white-space: pre-wrap; }
+  ul, ol { margin-top: 0.3rem; }
+  .note { font-size: 10.5pt; font-style: italic; }
+  .ok { color: #0a5; font-weight: bold; }
+  .pending { color: #a60; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<h1>CodeRush — Hackathon Hub</h1>
+<p class="subtitle"><strong>Phase 2 Report: Frontend, Laptop Integration</strong></p>
+<p class="subtitle">Data Communication and Computer Networks Lab · Project 01</p>
+<p class="meta">
+  Partner A roll: <strong>BSCS-25138</strong> (Abdul Hadi Bhutta)<br/>
+  Partner B: <strong>Kareem (abdulkareem518 / bscs related)</strong><br/>
+  Lab subnet (for VM deployment): <strong>192.168.38.0/24</strong><br/>
+  GitHub (Phase 2 branch): <strong>https://github.com/abdulkareem518/CodeRush----Hackthon-Hub/tree/phase2-frontend</strong><br/>
+  Upstream Phase 1 repo: <strong>https://github.com/abdulhadibhutta/CodeRush----Hackthon-Hub</strong><br/>
+  Date: 15 December 2026
+</p>
+
+<h2>1. Objective (Phase 2)</h2>
+<p>
+Phase 2 requires building a Vue 3 + Vite frontend, connecting it to the existing FastAPI backend with relative
+<code>/api/v1/...</code> URLs, verifying login/form/records on the laptop, then deploying on two VMs
+(VM1 Nginx + frontend, VM2 FastAPI + PostgreSQL) on host-only network <code>192.168.XX.0/24</code>
+where <code>XX</code> is the last two digits of Partner A’s roll (<strong>38</strong>).
+</p>
+<p>
+This report documents the <strong>laptop frontend and integration work completed</strong>. VM deployment steps,
+evidence commands, and Q1–Q5 answers are provided for the partner in
+<code>docs/Phase2_VM_Deployment_Guide_for_Partner.pdf</code>.
+</p>
+
+<h2>2. What was already available (Phase 1)</h2>
+<ul>
+  <li>FastAPI backend under <code>backend/</code> with JWT cookie auth, roles, contests, registrations</li>
+  <li>Encrypted form records (Fernet), <code>/api/v1/whoami</code>, <code>/api/v1/health</code></li>
+  <li>TCP socket demo on port 9000</li>
+  <li>PostgreSQL + SQLAlchemy</li>
+</ul>
+
+<h2>3. Work completed in Phase 2 (laptop)</h2>
+
+<h3>3.1 Vue 3 + Vite frontend</h3>
+<p>Created <code>frontend/</code> with Vue Router and plain <code>fetch</code> (no secrets / no crypto in the browser).</p>
+<table>
+  <tr><th>Page / route</th><th>Purpose</th><th>API used</th></tr>
+  <tr><td><code>/register</code></td><td>Create account</td><td><code>POST /api/v1/auth/register</code></td></tr>
+  <tr><td><code>/login</code></td><td>Login; sets HttpOnly cookie</td><td><code>POST /api/v1/auth/login</code></td></tr>
+  <tr><td><code>/change-password</code></td><td>Change password</td><td><code>POST /api/v1/auth/change-password</code></td></tr>
+  <tr><td><code>/form</code></td><td>Submit form (3 fields)</td><td><code>POST /api/v1/forms/</code></td></tr>
+  <tr><td><code>/records</code></td><td>List stored records</td><td><code>GET /api/v1/forms/</code></td></tr>
+</table>
+<p>
+Current user/role is loaded with <code>GET /api/v1/auth/me</code> (required because the frontend cannot read the HttpOnly cookie).
+All API calls use <code>credentials: 'include'</code>.
+</p>
+
+<h3>3.2 Vite development proxy</h3>
+<p>
+In <code>frontend/vite.config.js</code>, <code>/api</code> is proxied to <code>http://127.0.0.1:8000</code>.
+Relative URLs work on the laptop (Vite) and later on VMs (Nginx) without changing frontend code — no CORS setup needed.
+</p>
+<pre>server: {
+  proxy: {
+    '/api': {
+      target: 'http://127.0.0.1:8000',
+      changeOrigin: true,
+    },
+  },
+}</pre>
+
+<h3>3.3 Form fields (3+ required by Phase 2)</h3>
+<p>
+Phase 1 form had <code>name</code> + <code>sensitive_data</code> only. For Phase 2 we extended the API/model with
+<strong><code>email</code></strong> so the form has three fields:
+</p>
+<ol>
+  <li>Full name</li>
+  <li>Email</li>
+  <li>Sensitive data (still Fernet-encrypted at rest)</li>
+</ol>
+<p>Files updated: <code>form_record</code> model, schema, and service.</p>
+
+<h3>3.4 Dependency / environment notes (Mac laptop)</h3>
+<ul>
+  <li>Created project <code>.venv</code> with <code>uv</code> (Python 3.12)</li>
+  <li>Pinned <code>bcrypt</code> / <code>cryptography</code> to versions with Mac wheels (avoid Rust source builds)</li>
+  <li>Local PostgreSQL 16 via conda for laptop testing; DB <code>coderush_db</code>, user <code>coderush_user</code></li>
+  <li><code>.env</code> kept local / gitignored; <code>.env.example</code> updated with placeholders only</li>
+</ul>
+
+<h3>3.5 Partner VM guide</h3>
+<p>
+Wrote a full step-by-step VM guide (addressing for 25138, netplan, PostgreSQL localhost-only, systemd gunicorn,
+Nginx config, evidence checklist, and completed Q1–Q5 answers):
+</p>
+<ul>
+  <li><code>docs/Phase2_VM_Deployment_Guide_for_Partner.pdf</code></li>
+  <li>Also <code>.md</code> / <code>.html</code> copies</li>
+</ul>
+
+<h3>3.6 Git</h3>
+<ul>
+  <li>Branch: <code>phase2-frontend</code></li>
+  <li>Pushed to: <code>https://github.com/abdulkareem518/CodeRush----Hackthon-Hub</code></li>
+  <li>Commits include frontend app, form email field, partner guide, and records redirect after submit</li>
+</ul>
+
+<h2>4. How to run (laptop)</h2>
+<pre># Terminal 1 — backend
+cd ~/CodeRush----Hackthon-Hub
+source .venv/bin/activate
+PYTHONPATH=backend python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
+# Terminal 2 — frontend
+cd ~/CodeRush----Hackthon-Hub/frontend
+npm install
+npm run dev
+# open http://localhost:5173
+
+# Production build (for VM1 later)
+npm run build   # output: frontend/dist
+</pre>
+
+<h2>5. Verification performed</h2>
+<table>
+  <tr><th>Check</th><th>Result</th></tr>
+  <tr><td>Backend responds (e.g. <code>/api/v1/health</code>, Swagger <code>/docs</code>)</td><td><span class="ok">Working</span></td></tr>
+  <tr><td>Root <code>/</code> on port 8000 returns FastAPI 404 JSON</td><td><span class="ok">Expected</span> (no root HTML route)</td></tr>
+  <tr><td>Frontend at <code>http://localhost:5173</code></td><td><span class="ok">Working</span></td></tr>
+  <tr><td>Register / Login; shows username + role in header</td><td><span class="ok">Verified</span> (e.g. user <code>abdulkareem</code>)</td></tr>
+  <tr><td>Form page with 3 fields</td><td><span class="ok">Verified</span></td></tr>
+  <tr><td><code>npm run build</code> succeeds</td><td><span class="ok">Verified</span></td></tr>
+  <tr><td>Branch pushed to GitHub fork</td><td><span class="ok">Verified</span></td></tr>
+  <tr><td>Two-VM deployment + Nginx proxy evidence</td><td><span class="pending">Partner task</span> (see VM guide)</td></tr>
+</table>
+
+<h2>6. Planned VM addressing (Partner A = 25138)</h2>
+<table>
+  <tr><th>Host</th><th>Hostname</th><th>Lab IP</th><th>Role</th></tr>
+  <tr><td>Host machine</td><td>—</td><td>192.168.38.1/24</td><td>Host-only adapter</td></tr>
+  <tr><td>VM1</td><td>25138-web</td><td>192.168.38.10/24</td><td>Nginx + Vue <code>dist</code></td></tr>
+  <tr><td>VM2</td><td>25138-api</td><td>192.168.38.20/24</td><td>gunicorn/uvicorn + PostgreSQL on 127.0.0.1</td></tr>
+</table>
+<p class="note">
+Nginx on VM1 must proxy <code>/api/</code> to <code>http://api.lab.local:8000</code> with
+<code>X-Real-IP</code> and <code>X-Forwarded-For</code>. PostgreSQL stays on localhost only.
+</p>
+
+<h2>7. Phase 2 “Done when” status</h2>
+<table>
+  <tr><th>Criterion</th><th>Status</th></tr>
+  <tr><td>Frontend works against backend on laptop</td><td><span class="ok">Done</span></td></tr>
+  <tr><td>VMs ping; static IPs + hostnames</td><td><span class="pending">Partner</span></td></tr>
+  <tr><td><code>http://192.168.38.10</code> login/form/records</td><td><span class="pending">Partner</span></td></tr>
+  <tr><td>Health through VM1 shows DB true</td><td><span class="pending">Partner</span></td></tr>
+  <tr><td>Backend + PostgreSQL survive reboot</td><td><span class="pending">Partner</span></td></tr>
+  <tr><td>Screenshots show hostname in prompt</td><td><span class="pending">Partner</span></td></tr>
+</table>
+
+<h2>8. Key files added/changed</h2>
+<pre>frontend/
+  vite.config.js          # /api proxy
+  src/main.js, App.vue, style.css
+  src/router/index.js
+  src/api/client.js
+  src/views/{Register,Login,ChangePassword,Form,Records}View.vue
+
+backend/app/models/form_record.py    # + email
+backend/app/schemas/form_record.py   # + email
+backend/app/services/form_record.py  # + email
+
+docs/Phase2_VM_Deployment_Guide_for_Partner.pdf
+docs/Phase2_Laptop_Work_Report.pdf   # this report
+
+pyproject.toml / uv.lock             # Mac-friendly dependency pins
+.env.example                         # placeholders only
+</pre>
+
+<h2>9. Security / submission notes</h2>
+<ul>
+  <li>Never commit <code>.env</code>, JWTs, cookies, Fernet keys, or DB passwords</li>
+  <li><code>COOKIE_SECURE=false</code> for Phase 2 plain HTTP; set true in Phase 3 with HTTPS</li>
+  <li>Frontend never stores or encrypts secrets — encryption remains server-side (Fernet)</li>
+  <li>If a GitHub token was ever pasted in a terminal screenshot, revoke it on GitHub immediately</li>
+</ul>
+
+<h2>10. Conclusion</h2>
+<p>
+The Phase 2 frontend is implemented and verified on the laptop against the Phase 1 FastAPI backend using
+relative API URLs and a Vite proxy. Form storage meets the 3+ field requirement. Code is on branch
+<code>phase2-frontend</code> of the student fork. Remaining Phase 2 marks depend on partner VM deployment
+using the provided guide (network <code>192.168.38.0/24</code>, Nginx on VM1, API+DB on VM2, evidence, Q1–Q5).
+</p>
+
+<p style="margin-top:2rem; font-size:10pt; text-align:center;">
+— End of laptop Phase 2 work report —
+</p>
+
+</body>
+</html>
