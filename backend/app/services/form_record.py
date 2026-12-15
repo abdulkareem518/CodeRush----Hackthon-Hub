@@ -13,6 +13,7 @@ def create_form_record(
     new_record = FormRecord(
         user_id=user_id,
         name=form_data.name,
+        email=form_data.email,
         sensitive_data=encrypt_data(form_data.sensitive_data)
     )
 
@@ -25,6 +26,7 @@ def create_form_record(
             "id": new_record.id,
             "user_id": new_record.user_id,
             "name": new_record.name,
+            "email": new_record.email,
             "sensitive_data": decrypt_data(new_record.sensitive_data),
             "created_at": new_record.created_at
         }
@@ -44,6 +46,7 @@ def get_user_form_records(db: Session, user_id: int):
             "id": record.id,
             "user_id": record.user_id,
             "name": record.name,
+            "email": getattr(record, "email", "") or "",
             "sensitive_data": decrypt_data(record.sensitive_data),
             "created_at": record.created_at
         }

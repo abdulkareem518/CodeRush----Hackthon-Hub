@@ -25,6 +25,12 @@ class FormRecord(Base):
         nullable=False
     )
 
+    email: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default=""
+    )
+
     sensitive_data: Mapped[str] = mapped_column(
         String(1000),
         nullable=False

@@ -3,8 +3,8 @@ name = "coderush-hackthon-hub"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "bcrypt>=5.1.0",
-    "cryptography>=51.0.0",
+    "bcrypt>=4.2.1,<5",
+    "cryptography>=42,<45",
     "email-validator>=2.4.0",
     "fastapi>=0.165.0",
     "psycopg2-binary>=2.9.13",

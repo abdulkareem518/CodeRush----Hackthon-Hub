@@ -1,0 +1,501 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phase 2 VM Guide</title>
+<style>body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:820px;margin:2rem auto;padding:0 1rem;line-height:1.45;color:#111} h1,h2,h3{page-break-after:avoid} pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px} pre{background:#f4f4f5;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap} table{border-collapse:collapse;width:100%;margin:1rem 0} th,td{border:1px solid #ccc;padding:6px 8px;text-align:left} th{background:#f0f0f0} hr{border:none;border-top:1px solid #ddd;margin:1.5rem 0} ul{padding-left:1.2rem}</style></head><body>
+<h1>CodeRush — Phase 2 VM Deployment Guide</h1>
+<p><strong>For Partner A (VM / networking work)</strong>  </p>
+<p><strong>Repo:</strong> https://github.com/abdulhadibhutta/CodeRush----Hackthon-Hub  </p>
+<p><strong>Branch with frontend:</strong> `phase2-frontend` (merge to `main` if agreed)  </p>
+<p><strong>Partner A roll number:</strong> 25138 → lab subnet <strong>192.168.38.0/24</strong></p>
+<br>
+<p>This guide covers the VM half of Phase 2. The Vue frontend + laptop integration is already implemented in the repo. Your job is: two Ubuntu VMs, host-only networking, Nginx on VM1, FastAPI + PostgreSQL on VM2, evidence screenshots, and the report questions.</p>
+<br>
+<hr>
+<br>
+<h2>0. Addressing table (fill MAC from `ip link`)</h2>
+<br>
+<table>
+<tr><th>Hostname</th><th>Lab IP / mask</th><th>Gateway</th><th>MAC</th><th>Role</th></tr>
+<tr><td>*(Mac/Windows host adapter)*</td><td>192.168.38.1/24</td><td>none</td><td>*(fill)*</td><td>Host on lab net</td></tr>
+<tr><td>**25138-web**</td><td>192.168.38.10/24</td><td>**none**</td><td>*(fill)*</td><td>VM1: Nginx + frontend</td></tr>
+<tr><td>**25138-api**</td><td>192.168.38.20/24</td><td>**none**</td><td>*(fill)*</td><td>VM2: FastAPI + PostgreSQL</td></tr>
+</table>
+<br>
+<li>Subnet: `192.168.38.0/24`</li>
+<li>Broadcast: `192.168.38.255`</li>
+<li>Host-only / private lab network: **DHCP off**, static IPs only</li>
+<li>Each VM also needs a **NAT** adapter for `apt` only (internet)</li>
+<li>Screenshots must show the **hostname in the shell prompt**</li>
+<br>
+<hr>
+<br>
+<h2>1. Pull the code (on your laptop first)</h2>
+<br>
+<pre>
+git clone https://github.com/abdulhadibhutta/CodeRush----Hackthon-Hub.git
+cd CodeRush----Hackthon-Hub
+git fetch origin
+git checkout phase2-frontend
+git pull origin phase2-frontend
+</pre>
+<br>
+<p>Frontend is under `frontend/`. Backend is under `backend/`.  </p>
+<p>Never commit `.env`, `.venv`, `node_modules`, or `dist`.</p>
+<br>
+<p>Optional laptop check (already done by teammate, but useful):</p>
+<br>
+<pre>
+# backend (with your own .env + PostgreSQL)
+cd CodeRush----Hackthon-Hub
+source .venv/bin/activate   # or create with: uv sync
+PYTHONPATH=backend python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
+# frontend
+cd frontend
+npm install
+npm run build          # produces frontend/dist
+</pre>
+<br>
+<hr>
+<br>
+<h2>2. Create two VMs (VirtualBox / VMware / UTM)</h2>
+<br>
+<p>Create <strong>two</strong> Ubuntu Server 22.04 or 24.04 VMs (no desktop).</p>
+<br>
+<table>
+<tr><th>Setting</th><th>VM1</th><th>VM2</th></tr>
+<tr><td>Name / hostname</td><td>`25138-web`</td><td>`25138-api`</td></tr>
+<tr><td>RAM</td><td>2 GB+</td><td>2 GB+</td></tr>
+<tr><td>Disk</td><td>20 GB+</td><td>20 GB+</td></tr>
+<tr><td>NIC 1</td><td>NAT (internet / apt)</td><td>NAT</td></tr>
+<tr><td>NIC 2</td><td>Host-Only (lab)</td><td>Host-Only (**same** host-only network)</td></tr>
+</table>
+<br>
+<h3>Host-only network on the hypervisor</h3>
+<li>1. Create a host-only / private network for the lab.</li>
+<li>2. Assign host adapter IP: **192.168.38.1/24**</li>
+<li>3. **Disable DHCP** on that network (course requirement: static IPs).</li>
+<li>4. Attach NIC 2 of both VMs to that same network.</li>
+<br>
+<h3>During Ubuntu install</h3>
+<li>Hostname: `25138-web` or `25138-api`</li>
+<li>Install **OpenSSH server**</li>
+<li>Create a normal sudo user</li>
+<br>
+<p>Confirm hostname after login:</p>
+<br>
+<pre>
+hostname
+hostnamectl
+</pre>
+<br>
+<hr>
+<br>
+<h2>3. Static IPs with netplan (both VMs)</h2>
+<br>
+<p>Find interface names:</p>
+<br>
+<pre>
+ip -br link
+ip -br addr
+</pre>
+<br>
+<p>Typical names: `enp0s3` = NAT, `enp0s8` = host-only (VirtualBox). Yours may differ — use the host-only NIC for `.10` / `.20`.</p>
+<br>
+<p>Edit netplan (example — <strong>adjust interface names</strong>):</p>
+<br>
+<pre>
+sudo nano /etc/netplan/00-installer-config.yaml
+</pre>
+<br>
+<h3>VM1 `25138-web` example</h3>
+<br>
+<pre>
+network:
+  version: 2
+  ethernets:
+    enp0s3:          # NAT — DHCP OK
+      dhcp4: true
+    enp0s8:          # Host-only lab
+      dhcp4: false
+      addresses: [192.168.38.10/24]
+      # NO gateway on lab NIC
+</pre>
+<br>
+<h3>VM2 `25138-api` example</h3>
+<br>
+<pre>
+network:
+  version: 2
+  ethernets:
+    enp0s3:
+      dhcp4: true
+    enp0s8:
+      dhcp4: false
+      addresses: [192.168.38.20/24]
+</pre>
+<br>
+<p>Apply:</p>
+<br>
+<pre>
+sudo netplan apply
+ip addr
+ip route
+</pre>
+<br>
+<h3>Connectivity tests (evidence)</h3>
+<br>
+<p>From each VM:</p>
+<br>
+<pre>
+ping -c 3 192.168.38.1
+ping -c 3 192.168.38.10
+ping -c 3 192.168.38.20
+ip neigh
+</pre>
+<br>
+<p>Capture: `ip addr`, `ip route`, `ip neigh`, ping both ways.</p>
+<br>
+<hr>
+<br>
+<h2>4. Name resolution on VM1</h2>
+<br>
+<p>On <strong>VM1 only</strong>:</p>
+<br>
+<pre>
+sudo nano /etc/hosts
+</pre>
+<br>
+<p>Add:</p>
+<br>
+<pre>
+192.168.38.20   api.lab.local
+</pre>
+<br>
+<p>Test:</p>
+<br>
+<pre>
+ping -c 3 api.lab.local
+getent hosts api.lab.local
+</pre>
+<br>
+<hr>
+<br>
+<h2>5. VM2 — PostgreSQL + FastAPI</h2>
+<br>
+<h3>5.1 Install packages</h3>
+<br>
+<pre>
+sudo apt update
+sudo apt install -y python3-pip python3-venv postgresql postgresql-contrib nginx git
+# nginx is only required on VM1; on VM2 you can skip nginx
+</pre>
+<br>
+<p>(On VM2 you mainly need Python + PostgreSQL + git.)</p>
+<br>
+<h3>5.2 PostgreSQL (localhost only)</h3>
+<br>
+<pre>
+sudo systemctl enable --now postgresql
+sudo -u postgres psql
+</pre>
+<br>
+<p>In `psql`:</p>
+<br>
+<pre>
+CREATE USER coderush_user WITH PASSWORD &#x27;choose-a-strong-password&#x27;;
+CREATE DATABASE coderush_db OWNER coderush_user;
+\q
+</pre>
+<br>
+<p>Restrict listener to localhost (Phase 2 requirement):</p>
+<br>
+<pre>
+# find config
+sudo -u postgres psql -c &quot;SHOW config_file;&quot;
+sudo -u postgres psql -c &quot;SHOW hba_file;&quot;
+</pre>
+<br>
+<p>In `postgresql.conf`:</p>
+<br>
+<pre>
+listen_addresses = &#x27;localhost&#x27;
+</pre>
+<br>
+<p>In `pg_hba.conf`, app user only from loopback with scram-sha-256, for example:</p>
+<br>
+<pre>
+local   all             postgres                                peer
+host    all             coderush_user   127.0.0.1/32            scram-sha-256
+host    all             coderush_user   ::1/128                 scram-sha-256
+</pre>
+<br>
+<pre>
+sudo systemctl restart postgresql
+sudo ss -tulnp | grep 5432
+</pre>
+<br>
+<p>Expected: PostgreSQL on <strong>127.0.0.1:5432</strong> only.</p>
+<br>
+<h3>5.3 Deploy backend code</h3>
+<br>
+<pre>
+cd ~
+git clone https://github.com/abdulhadibhutta/CodeRush----Hackthon-Hub.git
+cd CodeRush----Hackthon-Hub
+git checkout phase2-frontend
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -U pip
+pip install -e .
+# If -e fails, install from pyproject deps:
+# pip install &quot;fastapi&quot; &quot;uvicorn[standard]&quot; &quot;sqlalchemy&quot; &quot;psycopg2-binary&quot; &quot;pydantic-settings&quot; &quot;pyjwt&quot; &quot;bcrypt&quot; &quot;cryptography&quot; &quot;python-dotenv&quot; &quot;email-validator&quot;
+</pre>
+<br>
+<p>Create `.env` in the project root (<strong>do not commit</strong>):</p>
+<br>
+<pre>
+APP_NAME=CodeRush
+APP_ENV=production
+DEBUG=false
+SERVER_IP=192.168.38.20
+DATABASE_URL=postgresql+psycopg2://coderush_user:YOUR_PASSWORD@127.0.0.1:5432/coderush_db
+JWT_SECRET_KEY=GENERATE_A_LONG_RANDOM_SECRET
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=20
+COOKIE_SECURE=false
+FERNET_SECRET_KEY=GENERATE_WITH_FERNET
+</pre>
+<br>
+<p>Generate Fernet key:</p>
+<br>
+<pre>
+python -c &quot;from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())&quot;
+</pre>
+<br>
+<h3>5.4 Run under systemd (gunicorn + uvicorn workers)</h3>
+<br>
+<pre>
+source .venv/bin/activate
+pip install gunicorn
+</pre>
+<br>
+<p>Create `/etc/systemd/system/coderush-api.service`:</p>
+<br>
+<pre>
+[Unit]
+Description=CodeRush FastAPI
+After=network.target postgresql.service
+
+[Service]
+User=YOUR_LINUX_USER
+Group=YOUR_LINUX_USER
+WorkingDirectory=/home/YOUR_LINUX_USER/CodeRush----Hackthon-Hub
+Environment=PYTHONPATH=backend
+EnvironmentFile=/home/YOUR_LINUX_USER/CodeRush----Hackthon-Hub/.env
+ExecStart=/home/YOUR_LINUX_USER/CodeRush----Hackthon-Hub/.venv/bin/gunicorn app.main:app \
+  -k uvicorn.workers.UvicornWorker \
+  -b 192.168.38.20:8000 \
+  --workers 2
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+</pre>
+<br>
+<pre>
+sudo systemctl daemon-reload
+sudo systemctl enable --now coderush-api
+sudo systemctl status coderush-api
+sudo ss -tulnp | grep 8000
+</pre>
+<br>
+<p>Expected: backend listening on <strong>192.168.38.20:8000</strong> (not only 127.0.0.1).</p>
+<br>
+<p>Test from VM2:</p>
+<br>
+<pre>
+curl http://192.168.38.20:8000/api/v1/health
+</pre>
+<br>
+<p>Reboot VM2 once and confirm the service + DB come back alone (`systemctl status`).</p>
+<br>
+<hr>
+<br>
+<h2>6. VM1 — frontend build + Nginx</h2>
+<br>
+<h3>6.1 Build frontend (on laptop or on VM1)</h3>
+<br>
+<p>On a machine with Node.js:</p>
+<br>
+<pre>
+cd CodeRush----Hackthon-Hub/frontend
+npm install
+npm run build
+</pre>
+<br>
+<p>Copy `frontend/dist` to VM1:</p>
+<br>
+<pre>
+scp -r dist YOUR_USER@192.168.38.10:/tmp/coderush-dist
+</pre>
+<br>
+<p>On VM1:</p>
+<br>
+<pre>
+sudo mkdir -p /var/www/app
+sudo rsync -a /tmp/coderush-dist/ /var/www/app/
+sudo chown -R www-data:www-data /var/www/app
+</pre>
+<br>
+<h3>6.2 Nginx site (plain HTTP)</h3>
+<br>
+<pre>
+sudo apt update
+sudo apt install -y nginx
+sudo nano /etc/nginx/sites-available/lab
+</pre>
+<br>
+<p>Paste exactly (Phase 2 style):</p>
+<br>
+<pre>
+server {
+    listen 80 default_server;
+    root /var/www/app;
+
+    location / {
+        try_files $uri /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://api.lab.local:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+</pre>
+<br>
+<p>Enable and reload:</p>
+<br>
+<pre>
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo ln -s /etc/nginx/sites-available/lab /etc/nginx/sites-enabled/lab
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+sudo ss -tulnp | grep &#x27;:80&#x27;
+</pre>
+<br>
+<h3>6.3 Integration tests from the host browser</h3>
+<br>
+<p>Open: <strong>http://192.168.38.10/</strong></p>
+<br>
+<li>Login / register</li>
+<li>Submit form (3+ fields)</li>
+<li>View records list</li>
+<li>Health through Nginx:</li>
+<br>
+<pre>
+curl http://192.168.38.10/api/v1/health
+</pre>
+<br>
+<p>Expect VM2 hostname and `database_connected: true` (or `database: true` depending on JSON field — project uses `database_connected`).</p>
+<br>
+<h3>6.4 Client IP through the proxy (evidence)</h3>
+<br>
+<pre>
+curl http://192.168.38.10/api/v1/whoami
+</pre>
+<br>
+<p>On VM2, check backend logs: TCP client should be <strong>192.168.38.10</strong>; real laptop IP appears in <strong>X-Real-IP</strong> / <strong>X-Forwarded-For</strong>.</p>
+<br>
+<hr>
+<br>
+<h2>7. Evidence checklist (report)</h2>
+<br>
+<li>[ ] Addressing table with MACs (`ip link`) + default route (`ip route`)</li>
+<li>[ ] Connectivity: `ip addr`, `ip route`, `ip neigh`, ping both ways</li>
+<li>[ ] Name resolution: `/etc/hosts` on VM1 + `ping api.lab.local`</li>
+<li>[ ] Services: `sudo ss -tulnp` on both VMs (8000 on `.20`, 5432 on `127.0.0.1`)</li>
+<li>[ ] Browser on `http://192.168.38.10`: login, form, records</li>
+<li>[ ] `curl http://192.168.38.10/api/v1/health` shows VM2 + DB true</li>
+<li>[ ] `/whoami` via VM1 + log/header evidence for X-Real-IP</li>
+<li>[ ] After reboot, backend + PostgreSQL auto-start</li>
+<li>[ ] Every screenshot shows hostname in the prompt</li>
+<br>
+<hr>
+<br>
+<h2>8. Answers to Phase 2 questions (Q1–Q5)</h2>
+<br>
+<p>Use these as report answers. Replace XX with <strong>38</strong> for your group.</p>
+<br>
+<h3>Q1. Network address, broadcast, usable hosts; how VM1 decides direct vs gateway?</h3>
+<br>
+<li>**Network address:** `192.168.38.0`</li>
+<li>**Broadcast address:** `192.168.38.255`</li>
+<li>**Usable hosts:** \(2^8 - 2 = 254\) (addresses `.1`–`.254`; `.0` network, `.255` broadcast)</li>
+<li>**Direct vs gateway:** Linux compares the destination IP to each interface’s subnet (IP AND netmask). If the destination is **on-link** (same subnet as an interface), VM1 sends **directly** (ARP then frame to the destination MAC). If not on-link, it would use the **default gateway**. On the lab NIC we configure **no gateway**, so lab traffic is only delivered on-link within `192.168.38.0/24`. Internet traffic (if needed) goes out the **NAT** interface, which typically has a hypervisor-provided gateway.</li>
+<br>
+<h3>Q2. Name lookup order (`nsswitch`); what changes with DNS?</h3>
+<br>
+<p>Typical `/etc/nsswitch.conf` hosts line:</p>
+<br>
+<pre>
+hosts:          files dns
+</pre>
+<br>
+<p>Order: consult <strong>`/etc/hosts` (files)</strong> first, then <strong>DNS</strong>.  </p>
+<p>With a DNS server configured (e.g. in netplan/`resolv.conf`), names <strong>not</strong> found in `/etc/hosts` are queried from DNS. In Phase 2, `api.lab.local` is resolved via <strong>files</strong> on VM1, so it works without a lab DNS server. Adding DNS would let many machines resolve names centrally, but would also introduce dependency on that DNS service and possible different results if hosts and DNS disagree (files still win if listed first).</p>
+<br>
+<h3>Q3. Listen on 127.0.0.1 vs 0.0.0.0 vs a specific IP?</h3>
+<br>
+<table>
+<tr><th>Bind address</th><th>Meaning</th></tr>
+<tr><td>`127.0.0.1`</td><td>Only local processes on that machine can connect</td></tr>
+<tr><td>`0.0.0.0`</td><td>Listen on **all** IPv4 interfaces</td></tr>
+<tr><td>Specific IP (e.g. `192.168.38.20`)</td><td>Listen only on that interface address</td></tr>
+</table>
+<br>
+<p><strong>Our choices (per Phase 2):</strong></p>
+<li>**PostgreSQL:** `127.0.0.1:5432` — DB must not be exposed on the lab network; only the local FastAPI process connects.</li>
+<li>**FastAPI/gunicorn:** `192.168.38.20:8000` — reachable from VM1’s Nginx over the lab net, but not bound more broadly than needed. (Binding `0.0.0.0:8000` would also work on a dual-NIC VM but is wider than the specific lab IP.)</li>
+<br>
+<h3>Q4. Why does the backend see 192.168.38.10? Which header has the real client IP?</h3>
+<br>
+<p>There are <strong>two TCP connections</strong>:</p>
+<li>1. Laptop → Nginx on VM1 (`192.168.38.10`)</li>
+<li>2. Nginx → FastAPI on VM2 (`192.168.38.20`)</li>
+<br>
+<p>For connection 2, the TCP source IP is <strong>VM1</strong> (`192.168.38.10`), so FastAPI’s `request.client.host` is VM1, not the laptop.  </p>
+<p>Nginx forwards the original client with headers, especially:</p>
+<br>
+<li>**`X-Real-IP`** — set to `$remote_addr` (laptop’s lab IP, e.g. `192.168.38.1`)</li>
+<li>**`X-Forwarded-For`** — chain of forwarding proxies / client IPs</li>
+<br>
+<h3>Q5. Why does the browser never talk to VM2 directly?</h3>
+<br>
+<p>Architecture: the browser only talks to <strong>VM1:80</strong>. Nginx serves the Vue files and <strong>proxies</strong> `/api/` to `api.lab.local:8000` (VM2). Benefits / reasons:</p>
+<li>**Same origin** — frontend uses relative `/api/...` URLs; no CORS; cookie `SameSite` works cleanly.</li>
+<li>**Frontend never hard-codes VM2’s IP** — deployable without changing JS when backend location changes.</li>
+<li>**Single entry point** — host firewall / exposure limited to VM1’s HTTP; DB stays on VM2 localhost.</li>
+<li>Matches the course figure: laptop → VM1 → VM2.</li>
+<br>
+<hr>
+<br>
+<h2>9. Done when</h2>
+<br>
+<li>[ ] Frontend works through `http://192.168.38.10`</li>
+<li>[ ] VMs ping each other; static IPs + hostnames correct</li>
+<li>[ ] Health via VM1 shows DB connected on VM2</li>
+<li>[ ] Backend + PostgreSQL survive reboot via systemd</li>
+<li>[ ] Evidence screenshots collected</li>
+<li>[ ] Q1–Q5 answered in the report</li>
+<br>
+<hr>
+<br>
+<h2>10. Contact / code ownership notes</h2>
+<br>
+<li>Frontend + form `email` field + laptop Vite proxy: implemented on branch `phase2-frontend`</li>
+<li>Do not invent extra Phase 2 features beyond the PDF</li>
+<li>Phase 3 will add security / Docker — keep Phase 2 on **plain HTTP** (`COOKIE_SECURE=false`)</li>
+</body></html>
